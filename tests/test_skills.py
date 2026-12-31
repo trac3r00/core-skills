@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 CB = ROOT / "skills" / "context-budget" / "scripts" / "context_budget.py"
 CA = ROOT / "skills" / "claim-audit" / "scripts" / "claim_audit.py"
@@ -471,6 +473,117 @@ def test_comment_checker_diff_gate():
     assert rc == 1
     rc, _, _ = run(CC2, "--diff", "--fail-over", "5", stdin=diff)
     assert rc == 0
+
+
+PF = ROOT / "skills" / "anti-bs" / "scripts" / "frame_problem.py"
+_REPORT_APP = {
+    "requested_remedy": {"summary": "build a weekly report app", "explicit": False},
+    "assumptions": ["the report is late because writing is slow"],
+    "disconfirming_test": {
+        "step": "get the Friday numbers by Thursday noon once",
+        "disproved_if": "the report is still late with the numbers in hand",
+    },
+    "next_action": "draft the report app",
+}
+_EXPORT_BUG = {
+    "requested_remedy": {"summary": "fix the report export", "explicit": False},
+    "observed_gap": {
+        "summary": "all Thursday data arrived but the export fails",
+        "measurement": "3 of 3 exports failed this week",
+        "reproduction": "run the export on the Thursday dataset",
+    },
+    "known_facts": [{"claim": "the data arrived Thursday", "source": "user message"}],
+    "next_action": "trace the export failure",
+}
+
+
+def _frame(payload, *args):
+    return run(PF, "-", *args, stdin=json.dumps(payload))
+
+
+def test_problem_frame_tests_an_unevidenced_app_proposal_first():
+    rc, out, err = _frame(_REPORT_APP, "--json")
+    assert rc == 0, err
+    data = json.loads(out)
+    assert data["decision"] == "test-first"
+    assert data["next"] == "get the Friday numbers by Thursday noon once"
+    assert data["missing"] == [
+        "observed_gap.summary", "observed_gap.measurement", "observed_gap.reproduction",
+    ]
+
+
+def test_problem_frame_asks_nothing_more_about_a_reproduced_gap():
+    rc, out, err = _frame(_EXPORT_BUG, "--json")
+    assert rc == 0, err
+    data = json.loads(out)
+    assert data["decision"] == "proceed"
+    assert data["missing"] == []
+    assert data["next"] == "trace the export failure"
+
+
+@pytest.mark.parametrize("evidence, explicit, decision, missing", [
+    ((), False, "test-first", ["measurement", "reproduction", "disconfirming_test"]),
+    (("measurement",), False, "test-first", ["reproduction", "disconfirming_test"]),
+    (("reproduction",), False, "test-first", ["measurement", "disconfirming_test"]),
+    (("measurement", "reproduction"), False, "proceed", []),
+    ((), True, "proceed-as-requested", ["measurement", "reproduction"]),
+    (("measurement",), True, "proceed-as-requested", ["reproduction"]),
+    (("reproduction",), True, "proceed-as-requested", ["measurement"]),
+    (("measurement", "reproduction"), True, "proceed", []),
+])
+def test_problem_frame_decides_from_evidence_and_explicit_request(evidence, explicit, decision, missing):
+    gap = {"summary": "s"} | {field: "x" for field in evidence}
+    rc, out, err = _frame({
+        "requested_remedy": {"summary": "r", "explicit": explicit},
+        "observed_gap": gap,
+        "next_action": "n",
+    }, "--json")
+    assert rc == 0, err
+    data = json.loads(out)
+    assert data["decision"] == decision
+    assert [m.removeprefix("observed_gap.") for m in data["missing"]] == missing
+    assert data["next"] == (None if decision == "test-first" else "n")
+
+
+def test_problem_frame_text_output_keeps_facts_apart_from_assumptions(tmp_path):
+    frame = tmp_path / "frame.json"
+    frame.write_text(json.dumps(_EXPORT_BUG | {"assumptions": ["the encoder is at fault"]}))
+    rc, out, err = run(PF, str(frame))
+    assert rc == 0, err
+    known, uncertain = out.split("Uncertain:")
+    assert "the data arrived Thursday [user message]" in known
+    assert "the encoder is at fault" in uncertain
+    assert "Decision: proceed\n" in out
+
+
+def _with(**changes):
+    return json.dumps(_EXPORT_BUG | changes)
+
+
+@pytest.mark.parametrize("stdin, named", [
+    ("not json", "JSON"),
+    ("[]", "frame must be a JSON object"),
+    (_with(observed_gap={"summary": "s", "measurment": "typo"}), "observed_gap.measurment"),
+    (_with(observed_gap={"summary": "s", "measurement": "  "}), "observed_gap.measurement"),
+    (_with(observed_gap={"measurement": "m"}), "observed_gap.summary"),
+    (_with(requested_remedy={"summary": "r", "explicit": "yes"}), "requested_remedy.explicit"),
+    (_with(requested_remedy={"summary": "r"}), "requested_remedy.explicit"),
+    (_with(known_facts=[{"claim": "c"}]), "known_facts[0].source"),
+    (_with(assumptions="one string"), "assumptions"),
+    (_with(disconfirming_test={"step": "s"}), "disconfirming_test.disproved_if"),
+    (_with(next_action=None), "next_action"),
+])
+def test_problem_frame_rejects_an_invalid_frame_and_names_the_field(stdin, named):
+    rc, out, err = run(PF, "-", stdin=stdin)
+    assert rc == 2
+    assert out == ""
+    assert named in err
+
+
+def test_problem_frame_missing_file_is_input_error(tmp_path):
+    rc, _, err = run(PF, str(tmp_path / "absent.json"))
+    assert rc == 2
+    assert "absent.json" in err
 
 
 # ── repo-wide skill validation ────────────────────────────────────────────

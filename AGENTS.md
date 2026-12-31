@@ -4,7 +4,7 @@
 **Branch:** main
 
 ## OVERVIEW
-core-skills: 83 general-purpose skills (Agent Skills SKILL.md standard) in 11 families: backend 18, connectors 6, creative 4, guards 7, interop 4, macos 10, orchestration 11, other 6, power 4, process 11, security 2. 44 ship Python CLIs (catalogue `script_backed`), 8 are Node-backed (`scripts/*.mjs` + `test/*.test.mjs`), and most of the remaining 31 are instruction-only. Every skill is authored by trac3r00 under MIT; comment-checker's detection rules are adapted from oh-my-opencode / oh-my-claudecode. The macos family is macOS-only; the orchestration family is OmO/Herdr-specific. `catalogue.json` (generated) is the inventory source of truth. Installable as a Claude Code / Codex plugin or used from a clone by any SKILL.md-reading agent.
+core-skills: 83 general-purpose skills (Agent Skills SKILL.md standard) in 11 families: backend 18, connectors 6, creative 4, guards 7, interop 4, macos 10, orchestration 11, other 6, power 4, process 11, security 2. 45 ship Python CLIs (catalogue `script_backed`), 8 are Node-backed (`scripts/*.mjs` + `test/*.test.mjs`), and most of the remaining 30 are instruction-only. Every skill is authored by trac3r00 under MIT; comment-checker's detection rules are adapted from oh-my-opencode / oh-my-claudecode. The macos family is macOS-only; the orchestration family is OmO/Herdr-specific. `catalogue.json` (generated) is the inventory source of truth. Installable as a Claude Code / Codex plugin or used from a clone by any SKILL.md-reading agent.
 
 ## STRUCTURE
 ```

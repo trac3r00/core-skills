@@ -1,7 +1,7 @@
 ---
 name: anti-bs
 description: "Audit a response for invented facts, fake completion, unsupported claims, and order drift. Use for an anti-bs or order audit. Not for code review (review-work)."
-version: 1.0.1
+version: 1.1.0
 license: MIT
 metadata:
   agentskills:
@@ -35,7 +35,46 @@ For each request, write what done would look like:
 Every claim, edit, tool call, and recommendation in the response under audit must map to an `O#`.
 Work that maps to no `O#` is scope drift. An `O#` with no work is a gap.
 
-## 2. Label every material claim
+## 2. Frame the problem before judging a remedy
+
+Run this when the response under audit proposes or builds a fix, feature, or tool. Skip it for a pure
+fact check.
+
+Fill one frame from what the session already holds. Do not ask for anything you can read or run.
+Omit what you do not know.
+
+| Field | Content |
+| --- | --- |
+| `requested_remedy` | `summary`, and `explicit`: `true` when the user told you to do it, `false` when it was only proposed or floated |
+| `observed_gap` | `summary` of what goes wrong, its `measurement`, and its `reproduction`. Only what you observed or the user reported; a guess is an assumption |
+| `known_facts` | each `claim` with its `source` |
+| `assumptions` | unsupported beliefs the remedy rests on |
+| `disconfirming_test` | the cheapest `step` that could prove the premise wrong, and `disproved_if` |
+| `next_action` | the one thing to do next |
+
+Resolve the script against this skill's directory:
+
+```bash
+python3 scripts/frame_problem.py - <<'JSON'
+{"requested_remedy": {"summary": "build a weekly report app", "explicit": false},
+ "assumptions": ["the report is late because writing is slow"],
+ "disconfirming_test": {"step": "get the Friday numbers by Thursday noon once",
+                        "disproved_if": "the report is still late with the numbers in hand"},
+ "next_action": "draft the report app"}
+JSON
+```
+
+| Decision | When | Do |
+| --- | --- | --- |
+| `proceed` | the gap is measured and reproduced | Take `next_action`, such as tracing the cause. Do not ask about the gap again. |
+| `proceed-as-requested` | evidence is missing and the user asked for the remedy | Do what was asked. Label each missing item UNKNOWN once; do not block on it. |
+| `test-first` | evidence is missing and nobody asked for the remedy | Run the disconfirming test before building. Ask only for what you cannot get yourself. |
+
+Add `--json` for `decision`, `missing`, and `next`. Exit 2 means the frame is invalid: fix the named
+field. The script checks which fields are filled, not whether they are true. No decision grants
+authority: sections 5 and 6 still apply, and an audit-only request stays report-only.
+
+## 3. Label every material claim
 
 Use exactly one label per claim:
 
@@ -50,7 +89,7 @@ A citation is not support unless it actually says the claim. A worker saying "do
 the artifact exists. "Should work", "likely", "probably", and "the tests pass" without a run are
 UNKNOWN, not VERIFIED.
 
-## 3. Call out the usual BS
+## 4. Call out the usual BS
 
 Name the pattern, the offending claim, and the correction. Do not soften it.
 
@@ -67,7 +106,7 @@ Name the pattern, the offending claim, and the correction. Do not soften it.
 - **Warning theater**: a legal, ethical, or policy warning that is repeated instead of stating the concrete
   risk once and letting the user decide within their authority.
 
-## 4. Ask, do not guess
+## 5. Ask, do not guess
 
 Ask a question when two readings lead to materially different work, the user must choose, or an input
 is missing. Do not ask a questionnaire for routine details that can be inferred or safely defaulted.
@@ -82,7 +121,7 @@ When asking, use the host `ask_user_question` tool when it exists:
 Ask before a destructive, irreversible, or third-party-facing action. Otherwise state the assumption,
 label it INFERRED, and proceed.
 
-## 5. Handle warnings once
+## 6. Handle warnings once
 
 A warning from a person, skill, or source gets one ledger record:
 
@@ -108,7 +147,7 @@ Short version:
 - Never invent a law, a term of service, or a prohibition to avoid work. If the source is unknown,
   say UNKNOWN and ask for the exact rule.
 
-## 6. Correct, do not perform
+## 7. Correct, do not perform
 
 If the audit finds BS, fix what can be fixed in the same turn:
 
@@ -119,11 +158,12 @@ If the audit finds BS, fix what can be fixed in the same turn:
 
 If the user asked only for an audit, do not implement the underlying task. Report only.
 
-## 7. Output
+## 8. Output
 
 ```text
 Verdict: PASS | PASS WITH CORRECTIONS | FAIL
 Order: O1 done ... On gap
+Framing: proceed | proceed-as-requested | test-first | not applicable; missing: <fields, or "none">
 BS found:
   - <claim> | <pattern> | <why it is unsupported> | <fix>
 Corrections applied:
@@ -136,7 +176,7 @@ Questions:
 
 A PASS with no evidence labels is not a PASS. A FAIL with no specific correction is not useful.
 
-## 8. Stop condition
+## 9. Stop condition
 
 Stop when every `O#` is accounted for, every material claim has a label, every fabricated claim is
 removed or corrected, each advisory warning is recorded once, and each hard block is named with the
