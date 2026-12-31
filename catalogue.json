@@ -257,7 +257,7 @@
     {
       "name": "anti-bs",
       "description": "\"Audit a response for invented facts, fake completion, unsupported claims, and order drift. Use for an anti-bs or order audit. Not for code review (review-work).\"",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "license": "MIT",
       "tags": [
         "audit",
@@ -271,7 +271,7 @@
         "coding",
         "verification"
       ],
-      "script_backed": false,
+      "script_backed": true,
       "path": "skills/anti-bs"
     },
     {

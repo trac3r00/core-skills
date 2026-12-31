@@ -23,7 +23,7 @@ Core Skills holds 83 skills in 11 families. `catalogue.json` at the repo root is
 | [Connectors](#connectors) | 6 | Discord, Slack, KakaoTalk, Notion, Obsidian, and Vaultwarden. |
 | [Other](#other) | 6 | Skills outside the main families: skill-picker, research, Proxmox VE, and personal projects. |
 
-Forty-four skills ship standalone Python CLIs. Eight are Node-backed: they ship `scripts/*.mjs`, and Node skills keep their tests in `test/*.test.mjs`. Most of the remaining 31 are instruction-only, where the `SKILL.md` is the skill.
+Forty-five skills ship standalone Python CLIs. Eight are Node-backed: they ship `scripts/*.mjs`, and Node skills keep their tests in `test/*.test.mjs`. Most of the remaining 30 are instruction-only, where the `SKILL.md` is the skill.
 
 Some skills only work in a specific environment:
 
@@ -237,7 +237,7 @@ Claude Code / Codex / compatible Agent Skills host
             text or JSON output + exit status
 ```
 
-The plugin manifests in `.claude-plugin/` and `.codex-plugin/` expose the directories under `skills/`. Forty-four skills are backed by Python scripts and eight by Node scripts (`scripts/*.mjs`); most of the rest are instruction-only. Every script runs directly with Python or Node and doesn't depend on an agent host.
+The plugin manifests in `.claude-plugin/` and `.codex-plugin/` expose the directories under `skills/`. Forty-five skills are backed by Python scripts and eight by Node scripts (`scripts/*.mjs`); most of the rest are instruction-only. Every script runs directly with Python or Node and doesn't depend on an agent host.
 
 ## Installation
 
@@ -370,7 +370,7 @@ To add a skill, follow the contributor contract in [`skills/AGENTS.md`](skills/A
 ├── .claude-plugin/       # Claude Code marketplace and plugin metadata
 ├── .codex-plugin/        # Codex plugin metadata
 ├── .github/workflows/    # CI: pytest matrix + CLI smoke tests
-├── skills/               # 83 skills: SKILL.md instructions, 44 with Python CLIs, 8 with Node scripts
+├── skills/               # 83 skills: SKILL.md instructions, 45 with Python CLIs, 8 with Node scripts
 ├── tests/test_skills.py  # End-to-end CLI tests + repo-wide frontmatter validation
 ├── catalogue.json        # Generated skill inventory (name, description, version, family, personas)
 ├── LICENSE
