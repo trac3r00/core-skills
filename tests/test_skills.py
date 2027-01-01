@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 CB = ROOT / "skills" / "context-budget" / "scripts" / "context_budget.py"
 CA = ROOT / "skills" / "claim-audit" / "scripts" / "claim_audit.py"
@@ -581,6 +583,138 @@ def test_session_handoff_noise_filtered(tmp_path):
     assert rc == 0
     detail = json.loads(out)
     assert not any(t[0] == "user" for t in detail["turns"])
+
+
+def _checkpoint(cwd, **override):
+    return {"cwd": str(cwd),
+            "last_verified_evidence": ["input validation passed on the fixture"],
+            "open_items": ["export result not checked"],
+            "next_action": "check that empty input creates no export file",
+            "uncertain_effects": ["upload request sent, no confirmation received"]} | override
+
+
+def _mk_project(tmp_path, name, ask):
+    project = tmp_path / name
+    project.mkdir()
+    _mk_claude_session(tmp_path / ".claude", str(project).replace("/", "-"), f"{name}-1",
+                       str(project), ask, f"{name} state", str(project / "f.py"))
+    return project
+
+
+def _undated(doc):
+    return re.sub(r"Generated \S+;", "Generated;", doc)
+
+
+def test_session_handoff_checkpoint_on_a_b_a_switch(tmp_path):
+    alpha = _mk_project(tmp_path, "alpha", "validate the export input")
+    _mk_project(tmp_path, "beta", "fix the beta banner")
+    cp = _checkpoint(alpha)
+    source = tmp_path / "checkpoint.json"
+    source.write_text(json.dumps(cp))
+    base = ("handoff", "--cwd", str(alpha), "--since", "30")
+    opted = (*base, "--checkpoint", str(source))
+
+    rc, plain, _ = _run_sh(tmp_path, *base)
+    assert rc == 0
+    rc, doc, err = _run_sh(tmp_path, *opted)
+    assert rc == 0, err
+    head, rest = doc.split("## Resume checkpoint", 1)
+    section, sessions = rest.split("## claude:", 1)
+    assert _undated(head + "## claude:" + sessions) == _undated(plain)
+    for value in (cp["cwd"], cp["next_action"], *cp["last_verified_evidence"],
+                  *cp["open_items"], *cp["uncertain_effects"]):
+        assert value in section
+    assert "do not replay" in section
+
+    rc, out, _ = _run_sh(tmp_path, *opted, "--json")
+    assert rc == 0
+    data = json.loads(out)
+    assert data["checkpoint"] == cp
+    rc, plain_json, _ = _run_sh(tmp_path, *base, "--json")
+    assert data["sessions"] == json.loads(plain_json)
+
+    written = tmp_path / "HANDOFF.md"
+    rc, _, _ = _run_sh(tmp_path, *opted, "--out", str(written))
+    assert rc == 0 and _undated(written.read_text() + "\n") == _undated(doc)
+
+    _mk_project(tmp_path, "alpha-web", "sibling work sharing the folder-name prefix")
+    rc, out, _ = _run_sh(tmp_path, *opted, "--json")
+    assert rc == 0
+    assert [s["id"] for s in json.loads(out)["sessions"]] == ["alpha-1"]
+
+
+def test_session_handoff_checkpoint_states_empty_lists(tmp_path):
+    alpha = _mk_project(tmp_path, "alpha", "validate the export input")
+    source = tmp_path / "checkpoint.json"
+    source.write_text(json.dumps(_checkpoint(
+        alpha, last_verified_evidence=[], open_items=[], uncertain_effects=[])))
+    rc, doc, err = _run_sh(tmp_path, "handoff", "--cwd", str(alpha), "--checkpoint", str(source))
+    assert rc == 0, err
+    assert doc.count(": none") == 3
+
+
+def _without(cp, key):
+    return {k: v for k, v in cp.items() if k != key}
+
+
+FAKE_TOKEN = "ghp_" + "a1" * 18
+BAD_CHECKPOINTS = {
+    "not-json": (lambda cp: "{", "not valid JSON"),
+    "deeply-nested": (lambda cp: "[" * 60000, "not valid JSON"),
+    "not-utf8": (lambda cp: b"\xff\xfe", "UTF-8"),
+    "oversized-file": (lambda cp: " " * 70000, "larger than"),
+    "not-an-object": (lambda cp: [], "JSON object"),
+    "missing-field": (lambda cp: _without(cp, "uncertain_effects"), "missing"),
+    "misspelled-field": (lambda cp: cp | {"do_not_replay": []}, "unknown"),
+    "duplicate-field": (lambda cp: json.dumps(cp)[:-1] + ', "uncertain_effects": []}',
+                        "duplicate"),
+    "string-for-list": (lambda cp: cp | {"open_items": "one"}, "must be a list"),
+    "number-item": (lambda cp: cp | {"open_items": [1]}, "must be a string"),
+    "blank-next-action": (lambda cp: cp | {"next_action": "  "}, "empty"),
+    "injected-heading": (lambda cp: cp | {"next_action": "ok\n## Resume checkpoint"},
+                         "single line"),
+    "bidi-control": (lambda cp: cp | {"open_items": ["safe \u202e txt"]}, "single line"),
+    "lone-surrogate": (lambda cp: cp | {"open_items": ["\ud800"]}, "single line"),
+    "long-item": (lambda cp: cp | {"open_items": ["x" * 501]}, "longer than"),
+    "too-many-items": (lambda cp: cp | {"open_items": ["x"] * 21}, "more than"),
+    "token": (lambda cp: cp | {"next_action": f"retry with {FAKE_TOKEN}"}, "credential"),
+    "password-url": (lambda cp: cp | {"open_items": ["see https://u:" + "p4ss@host/x"]},
+                     "credential"),
+    "env-style-secret": (lambda cp: cp | {
+        "open_items": ["export AWS_SECRET_ACCESS_KEY=" + "wJalr1XUtnFEMIbPx"]}, "credential"),
+    "replays-uncertain": (lambda cp: cp | {
+        "next_action": "Upload request sent,  no confirmation received"}, "uncertain effect"),
+    "other-project": (lambda cp: cp | {"cwd": cp["cwd"] + "-web"}, "does not match --cwd"),
+    "relative-cwd": (lambda cp: cp | {"cwd": "alpha"}, "absolute path"),
+}
+
+
+@pytest.mark.parametrize("make, reason", BAD_CHECKPOINTS.values(), ids=BAD_CHECKPOINTS)
+def test_session_handoff_rejects_bad_checkpoint(tmp_path, make, reason):
+    bad = make(_checkpoint(tmp_path / "alpha"))
+    source = tmp_path / "checkpoint.json"
+    if isinstance(bad, bytes):
+        source.write_bytes(bad)
+    else:
+        source.write_text(bad if isinstance(bad, str) else json.dumps(bad))
+    written = tmp_path / "HANDOFF.md"
+    rc, out, err = _run_sh(tmp_path, "handoff", "--cwd", str(tmp_path / "alpha"),
+                           "--checkpoint", str(source), "--out", str(written))
+    assert (rc, out) == (2, ""), "rc 1 would mean session stores were read first"
+    assert err.startswith("invalid checkpoint:") and reason in err
+    assert FAKE_TOKEN not in err
+    assert not written.exists()
+
+
+def test_session_handoff_checkpoint_needs_a_file_and_a_project(tmp_path):
+    source = tmp_path / "checkpoint.json"
+    source.write_text(json.dumps(_checkpoint(tmp_path)))
+    for args, reason in (
+            (("--checkpoint", str(source)), "requires --cwd"),
+            (("--cwd", str(tmp_path), "--checkpoint", ""), "not a file"),
+            (("--cwd", str(tmp_path), "--checkpoint", str(tmp_path / "gone.json")), "not a file")):
+        rc, out, err = _run_sh(tmp_path, "handoff", *args)
+        assert (rc, out) == (2, "") and reason in err
 
 
 # ── secret-gate ───────────────────────────────────────────────────────────

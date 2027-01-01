@@ -27,6 +27,45 @@ python3 scripts/session_handoff.py handoff --since 7 --sessions 8 --out HANDOFF.
 
 All commands accept `--json` for machine-readable output.
 
+## Resume checkpoint (opt-in)
+
+Session logs show what was said, not what was verified. When you pause work you
+will return to (A → B → A), write what a resumer needs into a JSON file and pass
+it explicitly:
+
+```bash
+python3 scripts/session_handoff.py handoff --cwd /path/to/a --checkpoint a.json
+```
+
+```json
+{
+  "cwd": "/path/to/a",
+  "last_verified_evidence": ["input validation tests passed"],
+  "open_items": ["export result not checked"],
+  "next_action": "check that empty input creates no export file",
+  "uncertain_effects": ["upload request sent, no confirmation received"]
+}
+```
+
+- Fill it only from what you checked or did. Do not infer it from the logs. List
+  anything whose outcome is unknown under `uncertain_effects`.
+- All five fields are required; write `[]` when a list has nothing. Limits: 64 KiB,
+  20 items per list, 500 characters per single-line string.
+- `--cwd` is required and must be the checkpoint's `cwd` (absolute). A session
+  whose recorded directory is outside it is left out.
+- Markdown output gains a `## Resume checkpoint` section above the sessions.
+  `--json` output becomes `{"checkpoint": {...}, "sessions": [...]}`. Without
+  `--checkpoint` both formats are as before.
+- A rejected checkpoint exits 2 and writes nothing: unreadable, not JSON, missing,
+  unknown or duplicate fields, wrong types, control or invisible format characters
+  (including the joiner inside combined emoji), common credential
+  formats (a shape check, not a secret scanner), a `next_action` worded like an
+  uncertain effect (ignoring case and spacing), or another project's `cwd`.
+- The tool sends nothing and does not act on the checkpoint. Before repeating an
+  uncertain effect, the resuming agent confirms its outcome.
+- `--since` still applies: with no matching session the command exits 1 and
+  prints no checkpoint, so raise `--since` after a long pause.
+
 ## Typical flow
 
 You worked in Codex yesterday; today you open Claude Code (or any client) and

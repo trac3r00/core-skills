@@ -11,15 +11,17 @@ Usage:
     session_handoff.py list [--cwd DIR] [--since DAYS] [--limit N] [--json]
     session_handoff.py show <session-ref> [--json] [--max-turns N]
     session_handoff.py handoff [--cwd DIR] [--since DAYS] [--sessions N]
-                               [--out FILE] [--json]
+                               [--checkpoint FILE] [--out FILE] [--json]
 
 A <session-ref> is "<provider>:<id-prefix>" from `list` output (e.g.
 claude:a3f7e0b9 or codex:01a03b74 or opencode:ses_ffd87d).
 
 `handoff` writes a markdown briefing of recent work (default: sessions
 touching --cwd, newest first) that you paste or pipe into the current client.
+`--checkpoint FILE` adds a resume checkpoint you wrote (see resume_checkpoint.py
+and SKILL.md); it requires --cwd and is never derived from the logs.
 
-Exit codes: 0 ok, 1 nothing found, 2 usage error.
+Exit codes: 0 ok, 1 nothing found, 2 usage error or rejected checkpoint.
 """
 
 from __future__ import annotations
@@ -31,6 +33,8 @@ import sqlite3
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import resume_checkpoint
 
 HOME = Path.home()
 CLAUDE_PROJECTS = HOME / ".claude" / "projects"
@@ -273,21 +277,25 @@ def read_session(sess: dict, max_turns: int) -> dict:
     return read_gemini(Path(sess["path"]), max_turns)
 
 
-def match_cwd(sess: dict, detail: dict, cwd: str) -> bool:
+def _norm_path(p: str) -> str:
+    rp = Path(p)
+    try:
+        return str(rp.resolve()) if rp.exists() else str(rp.absolute())
+    except OSError:
+        return p
+
+
+def match_cwd(sess: dict, detail: dict, cwd: str, recorded_cwd_decides: bool = False) -> bool:
     if not cwd:
         return True
-    def norm(p: str) -> str:
-        rp = Path(p)
-        try:
-            return str(rp.resolve()) if rp.exists() else str(rp.absolute())
-        except OSError:
-            return p
-    target = norm(cwd)
+    target = _norm_path(cwd)
     scwd = detail.get("cwd") or sess.get("cwd") or ""
     if scwd:
-        scwd = norm(scwd)
+        scwd = _norm_path(scwd)
         if scwd == target or scwd.startswith(target + "/"):
             return True
+        if recorded_cwd_decides:
+            return False
     proj_slug = sess.get("project", "")
     return bool(proj_slug) and target.replace("/", "-") in proj_slug
 
@@ -345,14 +353,30 @@ def cmd_show(args) -> int:
     return 0
 
 
+def _load_checkpoint(source: str, cwd: str) -> dict:
+    if not cwd:
+        raise resume_checkpoint.CheckpointError("--checkpoint requires --cwd")
+    checkpoint = resume_checkpoint.load(source)
+    if _norm_path(checkpoint["cwd"]) != _norm_path(cwd):
+        raise resume_checkpoint.CheckpointError("checkpoint cwd does not match --cwd")
+    return checkpoint
+
+
 def cmd_handoff(args) -> int:
+    checkpoint = None
+    if args.checkpoint is not None:
+        try:
+            checkpoint = _load_checkpoint(args.checkpoint, args.cwd)
+        except resume_checkpoint.CheckpointError as exc:
+            print(f"invalid checkpoint: {exc}", file=sys.stderr)
+            return 2
     sessions = discover(args.since)
     picked = []
     for s in sessions:
         detail = read_session(s, args.max_turns)
         if not detail["turns"]:
             continue
-        if args.cwd and not match_cwd(s, detail, args.cwd):
+        if args.cwd and not match_cwd(s, detail, args.cwd, checkpoint is not None):
             continue
         picked.append((s, detail))
         if len(picked) >= args.sessions:
@@ -361,13 +385,17 @@ def cmd_handoff(args) -> int:
         print("no sessions with content found", file=sys.stderr)
         return 1
     if args.json:
-        print(json.dumps([s | d for s, d in picked], indent=2))
+        rows = [s | d for s, d in picked]
+        payload = {"checkpoint": checkpoint, "sessions": rows} if checkpoint else rows
+        print(json.dumps(payload, indent=2))
         return 0
     lines = ["# Session Handoff", "",
              f"Generated {datetime.now(tz=timezone.utc).isoformat()[:19]}Z; "
              f"{len(picked)} recent session(s)"
              + (f" for {args.cwd}" if args.cwd else "") + ".", "",
              "Paste this into your current agent client to continue the work below.", ""]
+    if checkpoint:
+        lines.extend(resume_checkpoint.render(checkpoint))
     for s, d in picked:
         lines.append(f"## {s['provider']}:{s['id'][:12]} ({s['mtime'][:16]})")
         lines.append(f"- workdir: `{d['cwd'] or s['project'] or 'unknown'}`")
@@ -408,6 +436,7 @@ def main(argv: list[str] | None = None) -> int:
     hp.add_argument("--since", type=int, default=3, metavar="DAYS")
     hp.add_argument("--sessions", type=int, default=5)
     hp.add_argument("--max-turns", type=int, default=30)
+    hp.add_argument("--checkpoint", metavar="FILE", help="resume checkpoint JSON (needs --cwd)")
     hp.add_argument("--out", default="")
     hp.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
